@@ -83,6 +83,7 @@
             try
             {
                 string filter = RequiredText(TxtDefaultFilter, "Default LDAP filter");
+                string[] properties = ReadPropertiesToLoad();
                 int resultLimit = ReadNumber(TxtResultLimit, "Result limit", 1000);
                 int timeout = ReadNumber(TxtSearchTimeout, "Search timeout", 300);
                 // Match LDAPCP's use of the application-pool identity, not the browsing administrator's identity.
@@ -91,7 +92,7 @@
                     using (Domain domain = Domain.GetComputerDomain())
                     using (DirectoryEntry root = domain.GetDirectoryEntry())
                     {
-                        SearchDirectory(root, filter, new string[] { "distinguishedName" }, resultLimit, timeout, LblDefaultResults);
+                        SearchDirectory(root, filter, properties, resultLimit, timeout, LblDefaultResults);
                     }
                 });
                 LblDefaultResults.Text += "<p>Completed in " + timer.ElapsedMilliseconds + " ms.</p>";
@@ -123,15 +124,7 @@
                 Uri endpoint = ParseLdapEndpoint(server, (authentication & System.DirectoryServices.AuthenticationTypes.SecureSocketsLayer) != 0);
                 string path = LdapPath(endpoint, searchBase);
                 LblConnectionPath.Text = Html(path);
-                string[] properties = TxtPropertiesToLoad.Text.Split(new char[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
-                for (int i = 0; i < properties.Length; i++)
-                {
-                    properties[i] = properties[i].Trim();
-                    if (properties[i].Length == 0)
-                    {
-                        throw new ArgumentException("Requested properties must contain LDAP attribute names separated by commas.");
-                    }
-                }
+                string[] properties = ReadPropertiesToLoad();
                 if (String.IsNullOrEmpty(TxtLdapPassword.Text))
                 {
                     throw new ArgumentException("Enter an LDAP password.");
@@ -171,6 +164,20 @@
                 throw new ArgumentException(name + " is required.");
             }
             return input.Text.Trim();
+        }
+
+        private string[] ReadPropertiesToLoad()
+        {
+            string[] properties = RequiredText(TxtPropertiesToLoad, "LDAP result properties").Split(',')
+                .Select(name => name.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            foreach (string property in properties)
+            {
+                if (!System.Text.RegularExpressions.Regex.IsMatch(property, @"\A(?:[a-zA-Z][a-zA-Z0-9-]*|[0-9]+(?:\.[0-9]+)+)(?:;[a-zA-Z0-9-]+)*\z"))
+                {
+                    throw new ArgumentException("LDAP result properties must contain comma-separated attribute names, for example userPrincipalName, sAMAccountName, distinguishedName, cn. Empty items and wildcards are not supported.");
+                }
+            }
+            return properties;
         }
 
         private static int ReadNumber(TextBox input, string name, int maximum)
@@ -243,7 +250,8 @@
                     StringBuilder rows = new StringBuilder();
                     foreach (SearchResult result in results)
                     {
-                        foreach (string propertyName in result.Properties.PropertyNames)
+                        int entryStart = rows.Length;
+                        foreach (string propertyName in propertiesToLoad)
                         {
                             foreach (object value in result.Properties[propertyName])
                             {
@@ -252,6 +260,11 @@
                                 rows.Append("<tr><td>").Append(Html(result.Path)).Append("</td><td>")
                                     .Append(Html(propertyName)).Append("</td><td>").Append(Html(text)).Append("</td></tr>");
                             }
+                        }
+                        if (rows.Length == entryStart)
+                        {
+                            rows.Append("<tr><td>").Append(Html(result.Path))
+                                .Append("</td><td colspan='2'>None of the requested properties were returned (absent or unreadable).</td></tr>");
                         }
                     }
                     if (rows.Length > 0)
@@ -380,10 +393,14 @@
             return provider;
         }
 
-        private DirectoryConnection SelectedConnection(IClaimsProviderSettings settings)
+        private void ForEachConnection(IClaimsProviderSettings settings, Literal output, Action<DirectoryConnection> test)
         {
-            int index = ReadNumber(TxtConnectionIndex, "Saved connection number", settings.LdapConnections.Count);
-            return settings.LdapConnections[index - 1];
+            foreach (DirectoryConnection connection in settings.LdapConnections)
+            {
+                Report(output, "Directory: " + (connection.UseDefaultADConnection ? "computer domain / process identity" : connection.LdapPath));
+                try { test(connection); }
+                catch (Exception ex) { Report(output, "This directory could not be tested: " + DescribeError(ex) + ". Continuing with other saved connections."); }
+            }
         }
 
         private static void Report(Literal output, string message)
@@ -475,7 +492,7 @@
                 DiagnosticProvider provider = LoadProvider(context);
                 string input = RequiredText(TxtDiagnosticInput, "Search input");
                 int limit = ReadNumber(TxtResultLimit, "Result limit", 1000);
-                Report(LblRoundTripResults, "Uses saved configuration. Provider calls may log errors and return empty/partial results; inspect ULS before interpreting absence as a missing entry. Directory provenance is not exposed by the public Search API; use the result-exclusion test for the selected connection.");
+                Report(LblRoundTripResults, "Uses saved configuration. Provider calls may log errors and return empty/partial results; inspect ULS before interpreting absence as a missing entry. Directory provenance is not exposed by the public Search API; use the result-exclusion test for per-directory details.");
                 if (provider.Settings.AlwaysResolveUserInput || provider.Settings.ClaimTypes.Any(mapping => !String.IsNullOrEmpty(mapping.LeadingKeywordToBypassDirectory)))
                 {
                     Report(LblRoundTripResults, "WARNING: Lookup-bypass settings are present. A resolved claim is not necessarily proof of an LDAP lookup.");
@@ -516,14 +533,15 @@
                 Report(LblIdentifierResults, "Identifier resolution returned " + (resolved == null ? 0 : resolved.Length)
                     + " result(s). Zero can also mean a logged provider failure; inspect ULS.");
                 if (resolved != null) { foreach (PickerEntity entity in resolved) { Report(LblIdentifierResults, "Resolved: " + ClaimDetails(entity.Claim)); } }
-                DirectoryConnection connection = SelectedConnection(provider.Settings);
+                ForEachConnection(provider.Settings, LblIdentifierResults, delegate (DirectoryConnection connection)
+                {
                 SPSecurity.RunWithElevatedPrivileges(delegate ()
                 {
                     using (DirectoryEntry root = connection.GetDirectoryEntry())
                     using (DirectorySearcher searcher = MakeSearcher(root, IdentifierFilter(mapping, identifier), 2))
                     using (SearchResultCollection results = searcher.FindAll())
                     {
-                        Report(LblIdentifierResults, "Selected connection raw identifier matches=" + results.Count + " (cap 2), using the configured prefix and identifier conversion.");
+                        Report(LblIdentifierResults, "Raw identifier matches in this directory=" + results.Count + " (cap 2), using the configured prefix and identifier conversion.");
                         foreach (SearchResult result in results)
                         {
                             foreach (string attribute in new string[] { mapping.DirectoryObjectAttribute, "sAMAccountName", "userPrincipalName", "mail", "objectSid" }.Distinct(StringComparer.OrdinalIgnoreCase))
@@ -538,6 +556,7 @@
                             }
                         }
                     }
+                });
                 });
                 ClaimsPrincipal principal = Page.User as ClaimsPrincipal;
                 List<Claim> current = principal == null ? new List<Claim>() : principal.Claims.Where(item => item.Type == mapping.ClaimType).ToList();
@@ -563,9 +582,10 @@
                 string dn = RequiredText(TxtEntryDn, "Entry distinguished name");
                 OperationContext operation = new OperationContext(settings, Yvand.LdapClaimsProvider.Configuration.OperationType.Search, input, null, context,
                     new string[] { SPClaimEntityTypes.User, SPClaimEntityTypes.FormsRole }, null, ReadNumber(TxtResultLimit, "Result limit", 1000));
-                DirectoryConnection connection = SelectedConnection(settings);
+                ForEachConnection(settings, LblExclusionResults, delegate (DirectoryConnection connection)
+                {
                 string filter = new DiagnosticEntityProvider(settings).GetFilter(operation, connection);
-                Report(LblExclusionResults, "Selected directory: " + (connection.UseDefaultADConnection ? "computer domain" : connection.LdapPath)
+                Report(LblExclusionResults, "Directory filter: " + (connection.UseDefaultADConnection ? "computer domain" : connection.LdapPath)
                     + "; Actual configured search filter: " + filter);
                 Report(LblExclusionResults, "This tests one entry against the configured server filter and the actual LDAPCP post-processing code. It does not evaluate cross-directory deduplication or prove the entry is inside the configured search base.");
                 SPSecurity.RunWithElevatedPrivileges(delegate ()
@@ -616,6 +636,7 @@
                             }
                         }
                     }
+                });
                 });
             });
         }
@@ -779,13 +800,14 @@
             RunDiagnostic(LblAugmentationResults, delegate ()
             {
                 DiagnosticProvider provider = LoadProvider(TargetContext());
-                DirectoryConnection connection = SelectedConnection(provider.Settings);
                 ClaimTypeConfig userMapping = provider.Settings.UserIdentifierClaimTypeConfig;
                 ClaimTypeConfig groupMapping = provider.Settings.GroupIdentifierClaimTypeConfig;
                 if (groupMapping == null) { throw new InvalidOperationException("No group identifier mapping is configured."); }
                 string identifier = RequiredText(TxtUserIdentifier, "User identifier claim value");
                 int limit = ReadNumber(TxtResultLimit, "Group/result limit", 1000);
-                Report(LblAugmentationResults, "Uses the selected saved connection and claim mappings. Global augmentation=" + provider.Settings.EnableAugmentation
+                ForEachConnection(provider.Settings, LblAugmentationResults, delegate (DirectoryConnection connection)
+                {
+                Report(LblAugmentationResults, "Uses this saved connection and claim mappings. Global augmentation=" + provider.Settings.EnableAugmentation
                     + "; Connection augmentation=" + connection.EnableAugmentation + "; Configured AD helper=" + connection.GetGroupMembershipUsingDotNetHelpers
                     + ". Both raw methods are deliberately tested even if augmentation is disabled. Neither refreshes SharePoint tokens.");
                 SPSecurity.RunWithElevatedPrivileges(delegate ()
@@ -794,7 +816,7 @@
                     using (DirectorySearcher searcher = MakeSearcher(root, IdentifierFilter(userMapping, identifier), 2))
                     using (SearchResultCollection users = searcher.FindAll())
                     {
-                        if (users.Count != 1) { throw new InvalidOperationException("Expected exactly one user in the selected directory; found " + users.Count + " (cap 2). Supply the exact configured identifier."); }
+                        if (users.Count != 1) { throw new InvalidOperationException("Expected exactly one user in this directory; found " + users.Count + " (cap 2). Supply the exact configured identifier."); }
                         string dn = PropertyText(users[0].Properties, "distinguishedName");
                         if (String.IsNullOrEmpty(dn))
                         {
@@ -842,6 +864,7 @@
                                 + "; LDAP=" + (ldapGroups == null ? "unknown" : ldapGroups.Contains(details).ToString()));
                         }
                     }
+                });
                 });
             });
         }
@@ -1090,11 +1113,23 @@
         <asp:TextBox ID="TxtSearchTimeout" runat="server" Text="15" Columns="6" />
     </p>
 
+    <h2>LDAP result properties (tests 1 and 2)</h2>
+    <p>
+        Only the comma-separated attributes below are requested and displayed for raw LDAP results.
+        Customize this list for users or groups; for example, add <code>mail</code> for users or <code>groupType, memberOf</code> for groups.
+        Attributes absent from an entry or hidden by read permissions have no values to display. Binary values are displayed as Base64.
+        Enter at least one attribute; leaving this field empty does not request all properties. Other diagnostics retain their purpose-specific attributes and claims.
+    </p>
+    <p>
+        <asp:Label ID="LblPropertiesToLoad" runat="server" AssociatedControlID="TxtPropertiesToLoad" Text="LDAP result properties:" /><br />
+        <asp:TextBox ID="TxtPropertiesToLoad" runat="server" Text="userPrincipalName, sAMAccountName, distinguishedName, cn" Columns="90" />
+    </p>
+
     <h2>1. Test the default LDAP connection</h2>
     <p>
         Discovers the computer's Active Directory domain with <code>Domain.GetComputerDomain()</code>, opens its directory entry,
         and searches using the filter below. No explicit credentials are supplied: the test runs under the
-        application-pool identity, as LDAPCP does. It returns distinguished names of matching entries.
+        application-pool identity, as LDAPCP does. It displays the selected LDAP result properties above.
         A computer that is not joined to an Active Directory domain cannot use this test.
     </p>
     <p>
@@ -1113,8 +1148,7 @@
         An explicit port (for example <code>contoso.local:1636</code>) is preserved. The certificate must be valid and trusted by this server.
         There is no plaintext fallback. You can also specify <code>SecureSocketsLayer</code> in the authentication flags.
         For separate TLS/certificate, bind and search results, run test 3 with the same inputs.
-        Leave requested properties empty to return all available properties, or enter comma-separated attributes such as <code>cn, mail</code>.
-        Binary values are displayed as Base64. The base DN may be empty to use the server's default naming context.
+        Results use the shared LDAP result properties above. The base DN may be empty to use the server's default naming context.
     </p>
     <asp:Panel ID="PnlCustomConnection" runat="server" DefaultButton="BtnCustomConnection">
     <p>
@@ -1145,10 +1179,6 @@
     <p>
         <asp:Label ID="LblCustomFilter" runat="server" AssociatedControlID="TxtCustomFilter" Text="Custom LDAP filter:" /><br />
         <asp:TextBox ID="TxtCustomFilter" runat="server" Text="(&amp;(objectClass=user)(|(sAMAccountName=yvand*)(cn=yvand*)))" Columns="90" />
-    </p>
-    <p>
-        <asp:Label ID="LblPropertiesToLoad" runat="server" AssociatedControlID="TxtPropertiesToLoad" Text="Requested properties (optional):" /><br />
-        <asp:TextBox ID="TxtPropertiesToLoad" runat="server" Columns="90" />
     </p>
     <p>
         <asp:Label ID="LblLdapPassword" runat="server" AssociatedControlID="TxtLdapPassword" Text="LDAP password (not saved):" />
@@ -1187,7 +1217,7 @@
     <p>
         Tests 5-10 below <strong>use the saved LDAPCP configuration</strong>, not the custom LDAP credentials above.
         They do not update configuration or clear caches. The current request must have permission to read the farm settings;
-        insufficient access is reported rather than bypassed. Connection numbers follow the preflight inventory (starting at 1).
+        insufficient access is reported rather than bypassed. Identifier, exclusion and augmentation tests automatically check each saved connection, with separately labeled results and errors. Limits apply per connection, so multiple directories can increase total runtime.
         Provider initialization can itself contact saved LDAP connections. Actual provider calls may log failures and return
         empty or partial results: inspect the LDAPCPSE ULS logs before interpreting a missing result.
     </p>
@@ -1202,10 +1232,6 @@
     <p>
         <asp:Label ID="LblUserIdentifier" runat="server" AssociatedControlID="TxtUserIdentifier" Text="Exact user identifier claim value (for identifier and augmentation tests):" /><br />
         <asp:TextBox ID="TxtUserIdentifier" runat="server" Columns="90" />
-    </p>
-    <p>
-        <asp:Label ID="LblConnectionIndex" runat="server" AssociatedControlID="TxtConnectionIndex" Text="Saved connection number (identifier, exclusion and augmentation tests):" />
-        <asp:TextBox ID="TxtConnectionIndex" runat="server" Text="1" Columns="6" />
     </p>
     <p>
         <asp:Label ID="LblEntryDn" runat="server" AssociatedControlID="TxtEntryDn" Text="Entry distinguished name (result-exclusion test):" /><br />
@@ -1227,18 +1253,18 @@
     <asp:Literal ID="LblRoundTripResults" runat="server" />
 
     <h2>7. Identifier and claim consistency</h2>
-    <p>Compares the trust's identifier mapping, the supplied exact claim, resolution results and relevant LDAP attributes on the selected connection. SID output includes readable and raw forms. Current-request claims are comparable only when testing the same user and authentication method.</p>
+    <p>Compares the trust's identifier mapping, the supplied exact claim, resolution results and relevant LDAP attributes on each saved connection. SID output includes readable and raw forms. Current-request claims are comparable only when testing the same user and authentication method.</p>
     <asp:Button ID="BtnIdentifier" runat="server" Text="Check identifier consistency" OnClick="TestIdentifierConsistency" CausesValidation="false" />
     <asp:Literal ID="LblIdentifierResults" runat="server" />
 
     <h2>8. Why was this LDAP result excluded?</h2>
-    <p>Reads the supplied entry DN on the selected connection, evaluates the real configured LDAP filter on that entry, and runs LDAPCP's actual post-processing. Shows mapped attributes and filters. This single-entry probe does not test search-base containment or cross-directory deduplication.</p>
+    <p>Checks the supplied entry DN on each saved connection (directories where it cannot be read report an error), evaluates the real configured LDAP filter on that entry, and runs LDAPCP's actual post-processing. Shows mapped attributes and filters. This single-entry probe does not test search-base containment or cross-directory deduplication.</p>
     <asp:Button ID="BtnExclusion" runat="server" Text="Inspect result exclusion" OnClick="TestResultExclusion" CausesValidation="false" />
     <asp:Literal ID="LblExclusionResults" runat="server" />
 
     <h2>9. Group augmentation comparison</h2>
     <p>
-        Uses the selected saved directory and user/group mappings to compare AD authorization groups with recursive LDAP membership links,
+        Uses each saved directory and the user/group mappings to compare AD authorization groups with recursive LDAP membership links,
         independently of the configured augmentation switches. Both are raw diagnostic probes, not a complete reproduction of a SharePoint sign-in.
         Shows effective AD authentication options, final group claims, membership paths, differences and an optional expected group.
         The result limit also bounds enumeration/traversal; visited groups prevent cycles, with no arbitrary nesting-depth limit.
