@@ -307,6 +307,7 @@
         Leave requested properties empty to return all available properties, or enter comma-separated attributes such as <code>cn, mail</code>.
         Binary values are displayed as Base64. The base DN may be empty to use the server's default naming context.
     </p>
+    <asp:Panel ID="PnlCustomConnection" runat="server" DefaultButton="BtnCustomConnection">
     <p>
         <asp:Label ID="LblLdapServer" runat="server" AssociatedControlID="TxtLdapServer" Text="LDAP server (host or host:port, without LDAP://):" /><br />
         <asp:TextBox ID="TxtLdapServer" runat="server" Text="contoso.local" Columns="60" />
@@ -336,6 +337,7 @@
         <asp:TextBox ID="TxtLdapPassword" runat="server" TextMode="Password" EnableViewState="false" autocomplete="off" />
         <asp:Button ID="BtnCustomConnection" runat="server" Text="Test custom LDAP connection" OnClick="TestCustomConnection" CausesValidation="false" />
     </p>
+    </asp:Panel>
     <asp:Literal ID="LblCustomResults" runat="server" />
     <p>
         Each search uses the maximum entries and client/server search timeout entered above (50 entries and 15 seconds by default).
