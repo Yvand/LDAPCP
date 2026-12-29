@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+* Add a standalone troubleshooting page accessible from Central Administration, with LDAP/LDAPS connectivity tests, customizable result properties, and diagnostics for claims, configuration and group augmentation
+
 ## LDAPCP Second Edition v23.0 - Published in October 08, 2026
 
 * Update GitHub workflow which runs tests - https://github.com/Yvand/LDAPCP/pull/258
