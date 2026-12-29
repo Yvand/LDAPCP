@@ -21,18 +21,6 @@
     <script runat="server" language="C#">
         public static class Config
         {
-            // Edit these values to match the directory and user you want to test. Never store a password here.
-            public const string DefaultFilter = "(&(objectClass=user)(|(sAMAccountName=yvand)(cn=yvand)))";
-            public const string CustomFilter = "(&(objectClass=user)(|(sAMAccountName=yvand*)(cn=yvand*)))";
-            public const string LdapServer = "contoso.local";
-            public const string LdapBase = "DC=contoso,DC=local";
-            public const string LdapUser = @"contoso\spfarm";
-            public const System.DirectoryServices.AuthenticationTypes LdapAuthentication = System.DirectoryServices.AuthenticationTypes.Secure | System.DirectoryServices.AuthenticationTypes.Signing;
-            // Leave empty to return all available properties, or use new string[] { "cn" } to restrict them.
-            public static readonly string[] CustomPropertiesToLoad = new string[0];
-            public const int ResultLimit = 50;
-            public const int SearchTimeoutSeconds = 15;
-
             public const string ClaimsProviderName = "LDAPCPSE";
             public const string TypeName = "Yvand.LdapClaimsProvider.LDAPCPSE";
         }
@@ -75,13 +63,16 @@
             Stopwatch timer = Stopwatch.StartNew();
             try
             {
+                string filter = RequiredText(TxtDefaultFilter, "Default LDAP filter");
+                int resultLimit = ReadNumber(TxtResultLimit, "Result limit", 1000);
+                int timeout = ReadNumber(TxtSearchTimeout, "Search timeout", 300);
                 // Match LDAPCP's use of the application-pool identity, not the browsing administrator's identity.
                 SPSecurity.RunWithElevatedPrivileges(delegate ()
                 {
                     using (Domain domain = Domain.GetComputerDomain())
                     using (DirectoryEntry root = domain.GetDirectoryEntry())
                     {
-                        SearchDirectory(root, Config.DefaultFilter, new string[] { "distinguishedName" }, LblDefaultResults);
+                        SearchDirectory(root, filter, new string[] { "distinguishedName" }, resultLimit, timeout, LblDefaultResults);
                     }
                 });
                 LblDefaultResults.Text += "<p>Completed in " + timer.ElapsedMilliseconds + " ms.</p>";
@@ -103,21 +94,35 @@
             Stopwatch timer = Stopwatch.StartNew();
             try
             {
-                if (String.IsNullOrWhiteSpace(Config.LdapServer) || String.IsNullOrWhiteSpace(Config.LdapUser)
-                    || String.IsNullOrEmpty(TxtLdapPassword.Text))
+                string server = RequiredText(TxtLdapServer, "LDAP server");
+                string username = RequiredText(TxtLdapUser, "LDAP username");
+                string filter = RequiredText(TxtCustomFilter, "Custom LDAP filter");
+                string searchBase = TxtLdapBase.Text.Trim();
+                int resultLimit = ReadNumber(TxtResultLimit, "Result limit", 1000);
+                int timeout = ReadNumber(TxtSearchTimeout, "Search timeout", 300);
+                System.DirectoryServices.AuthenticationTypes authentication = ReadAuthentication(TxtLdapAuthentication.Text);
+                string[] properties = TxtPropertiesToLoad.Text.Split(new char[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
+                for (int i = 0; i < properties.Length; i++)
                 {
-                    LblCustomResults.Text = "<p>Custom connection not tested: set LdapServer and LdapUser in Config, and enter a password.</p>";
-                    return;
+                    properties[i] = properties[i].Trim();
+                    if (properties[i].Length == 0)
+                    {
+                        throw new ArgumentException("Requested properties must contain LDAP attribute names separated by commas.");
+                    }
+                }
+                if (String.IsNullOrEmpty(TxtLdapPassword.Text))
+                {
+                    throw new ArgumentException("Enter an LDAP password.");
                 }
 
                 string password = TxtLdapPassword.Text;
                 SPSecurity.RunWithElevatedPrivileges(delegate ()
                 {
-                    using (DirectoryEntry root = new DirectoryEntry("LDAP://" + Config.LdapServer + "/" + Config.LdapBase,
-                        Config.LdapUser, password, Config.LdapAuthentication))
+                    using (DirectoryEntry root = new DirectoryEntry("LDAP://" + server + "/" + searchBase,
+                        username, password, authentication))
                     {
-                        LblCustomResults.Text = "<p>LDAP account: " + Html(Config.LdapUser) + "</p>";
-                        SearchDirectory(root, Config.CustomFilter, Config.CustomPropertiesToLoad, LblCustomResults);
+                        LblCustomResults.Text = "<p>LDAP account: " + Html(username) + "</p>";
+                        SearchDirectory(root, filter, properties, resultLimit, timeout, LblCustomResults);
                     }
                 });
                 LblCustomResults.Text += "<p>Completed in " + timer.ElapsedMilliseconds + " ms.</p>";
@@ -134,7 +139,41 @@
             }
         }
 
-        private void SearchDirectory(DirectoryEntry root, string filter, string[] propertiesToLoad, Literal output)
+        private static string RequiredText(TextBox input, string name)
+        {
+            if (String.IsNullOrWhiteSpace(input.Text))
+            {
+                throw new ArgumentException(name + " is required.");
+            }
+            return input.Text.Trim();
+        }
+
+        private static int ReadNumber(TextBox input, string name, int maximum)
+        {
+            int value;
+            if (!Int32.TryParse(input.Text, out value) || value < 1 || value > maximum)
+            {
+                throw new ArgumentException(name + " must be a whole number between 1 and " + maximum + ".");
+            }
+            return value;
+        }
+
+        private static System.DirectoryServices.AuthenticationTypes ReadAuthentication(string input)
+        {
+            System.DirectoryServices.AuthenticationTypes flags = System.DirectoryServices.AuthenticationTypes.None;
+            foreach (string part in input.Split(','))
+            {
+                string name = part.Trim();
+                if (!Enum.IsDefined(typeof(System.DirectoryServices.AuthenticationTypes), name))
+                {
+                    throw new ArgumentException("Authentication must contain comma-separated AuthenticationTypes names, for example Secure, Signing. Names are case-sensitive.");
+                }
+                flags |= (System.DirectoryServices.AuthenticationTypes)Enum.Parse(typeof(System.DirectoryServices.AuthenticationTypes), name);
+            }
+            return flags;
+        }
+
+        private void SearchDirectory(DirectoryEntry root, string filter, string[] propertiesToLoad, int resultLimit, int timeout, Literal output)
         {
             using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
             {
@@ -147,9 +186,9 @@
             using (DirectorySearcher searcher = new DirectorySearcher(root, filter))
             {
                 searcher.SearchScope = SearchScope.Subtree;
-                searcher.SizeLimit = Config.ResultLimit;
-                searcher.ClientTimeout = TimeSpan.FromSeconds(Config.SearchTimeoutSeconds);
-                searcher.ServerTimeLimit = TimeSpan.FromSeconds(Config.SearchTimeoutSeconds);
+                searcher.SizeLimit = resultLimit;
+                searcher.ClientTimeout = TimeSpan.FromSeconds(timeout);
+                searcher.ServerTimeLimit = TimeSpan.FromSeconds(timeout);
                 searcher.PropertiesToLoad.AddRange(propertiesToLoad);
                 using (SearchResultCollection results = searcher.FindAll())
                 {
@@ -158,9 +197,9 @@
                     {
                         output.Text += "<p>The connection worked, but no visible entry matched the filter. Check the search base, filter and account's read permissions.</p>";
                     }
-                    if (results.Count >= Config.ResultLimit)
+                    if (results.Count >= resultLimit)
                     {
-                        output.Text += "<p>The result limit was reached; more entries may match. Narrow the filter or increase ResultLimit in Config.</p>";
+                        output.Text += "<p>The result limit was reached; more entries may match. Narrow the filter or increase the result limit.</p>";
                     }
 
                     StringBuilder rows = new StringBuilder();
@@ -231,32 +270,66 @@
     </p>
     <p>
         Open <code>/_admin/LDAPCPSE/TroubleshootLDAPCP.aspx</code> on Central Administration.
-        Edit the <code>Config</code> section of <code>16\TEMPLATE\ADMIN\LDAPCPSE\TroubleshootLDAPCP.aspx</code>
-        on the server serving this request to set your filters and custom connection details.
+        Enter your filters and connection details below. Values apply only to these diagnostics and are not saved to LDAPCP.
         HTTP and HTTPS are both supported; over HTTP, the submitted LDAP password is not encrypted in transit.
         Do not store passwords in this file. Remove manually deployed copies when troubleshooting is complete.
     </p>
     <asp:Literal ID="LblEnvironment" runat="server" />
 
+    <h2>Search limits (both tests)</h2>
+    <p>
+        <asp:Label ID="LblResultLimit" runat="server" AssociatedControlID="TxtResultLimit" Text="Maximum entries (1-1000):" />
+        <asp:TextBox ID="TxtResultLimit" runat="server" Text="50" Columns="6" />
+        <asp:Label ID="LblSearchTimeout" runat="server" AssociatedControlID="TxtSearchTimeout" Text="Search timeout in seconds (1-300):" />
+        <asp:TextBox ID="TxtSearchTimeout" runat="server" Text="15" Columns="6" />
+    </p>
+
     <h2>1. Test the default LDAP connection</h2>
     <p>
         Discovers the computer's Active Directory domain with <code>Domain.GetComputerDomain()</code>, opens its directory entry,
-        and searches using <code>Config.DefaultFilter</code>. No explicit credentials are supplied: the test runs under the
+        and searches using the filter below. No explicit credentials are supplied: the test runs under the
         application-pool identity, as LDAPCP does. It returns distinguished names of matching entries.
         A computer that is not joined to an Active Directory domain cannot use this test.
+    </p>
+    <p>
+        <asp:Label ID="LblDefaultFilter" runat="server" AssociatedControlID="TxtDefaultFilter" Text="Default LDAP filter:" />
+        <asp:TextBox ID="TxtDefaultFilter" runat="server" Text="(&amp;(objectClass=user)(|(sAMAccountName=yvand)(cn=yvand)))" Columns="90" />
     </p>
     <asp:Button ID="BtnDefaultConnection" runat="server" Text="Test default LDAP connection" OnClick="TestDefaultConnection" CausesValidation="false" />
     <asp:Literal ID="LblDefaultResults" runat="server" />
 
     <h2>2. Test a custom LDAP connection</h2>
     <p>
-        Uses <code>Config.LdapServer</code>, <code>Config.LdapBase</code>, <code>Config.LdapUser</code>,
-        <code>Config.LdapAuthentication</code> and <code>Config.CustomFilter</code>.
-        The default authentication flags are <code>Secure | Signing</code>.
+        Uses the connection details below. Enter authentication flags as comma-separated, case-sensitive
+        <code>System.DirectoryServices.AuthenticationTypes</code> names, for example <code>Secure, Signing</code>.
         For LDAPS, set the server and port (for example <code>contoso.local:636</code>) and add
-        <code>AuthenticationTypes.SecureSocketsLayer</code>; do not disable certificate validation.
-        Leave <code>CustomPropertiesToLoad</code> empty to return all available properties, or restrict it to attributes such as <code>cn</code>.
-        Binary values are displayed as Base64.
+        <code>SecureSocketsLayer</code>; do not disable certificate validation.
+        Leave requested properties empty to return all available properties, or enter comma-separated attributes such as <code>cn, mail</code>.
+        Binary values are displayed as Base64. The base DN may be empty to use the server's default naming context.
+    </p>
+    <p>
+        <asp:Label ID="LblLdapServer" runat="server" AssociatedControlID="TxtLdapServer" Text="LDAP server (host or host:port, without LDAP://):" /><br />
+        <asp:TextBox ID="TxtLdapServer" runat="server" Text="contoso.local" Columns="60" />
+    </p>
+    <p>
+        <asp:Label ID="LblLdapBase" runat="server" AssociatedControlID="TxtLdapBase" Text="Base distinguished name:" /><br />
+        <asp:TextBox ID="TxtLdapBase" runat="server" Text="DC=contoso,DC=local" Columns="90" />
+    </p>
+    <p>
+        <asp:Label ID="LblLdapUser" runat="server" AssociatedControlID="TxtLdapUser" Text="LDAP username:" /><br />
+        <asp:TextBox ID="TxtLdapUser" runat="server" Text="contoso\spfarm" Columns="60" />
+    </p>
+    <p>
+        <asp:Label ID="LblLdapAuthentication" runat="server" AssociatedControlID="TxtLdapAuthentication" Text="Authentication flags:" /><br />
+        <asp:TextBox ID="TxtLdapAuthentication" runat="server" Text="Secure, Signing" Columns="60" />
+    </p>
+    <p>
+        <asp:Label ID="LblCustomFilter" runat="server" AssociatedControlID="TxtCustomFilter" Text="Custom LDAP filter:" /><br />
+        <asp:TextBox ID="TxtCustomFilter" runat="server" Text="(&amp;(objectClass=user)(|(sAMAccountName=yvand*)(cn=yvand*)))" Columns="90" />
+    </p>
+    <p>
+        <asp:Label ID="LblPropertiesToLoad" runat="server" AssociatedControlID="TxtPropertiesToLoad" Text="Requested properties (optional):" /><br />
+        <asp:TextBox ID="TxtPropertiesToLoad" runat="server" Columns="90" />
     </p>
     <p>
         <asp:Label ID="LblLdapPassword" runat="server" AssociatedControlID="TxtLdapPassword" Text="LDAP password (not saved):" />
@@ -265,14 +338,13 @@
     </p>
     <asp:Literal ID="LblCustomResults" runat="server" />
     <p>
-        Each search is limited to 50 entries and uses 15-second client and server search timeouts by default; change
-        <code>ResultLimit</code> and <code>SearchTimeoutSeconds</code> in Config if needed. Domain discovery and LDAP binding
-        can take longer. A successful search with zero results confirms connectivity, not that the requested user exists.
+        Each search uses the maximum entries and client/server search timeout entered above (50 entries and 15 seconds by default).
+        Domain discovery and LDAP binding can take longer. A successful search with zero results confirms connectivity, not that the requested user exists.
         Success here does not validate LDAPCP's saved filters, mappings, trust association or group augmentation.
         Central Administration may use a different application-pool account from your content web application.
     </p>
 
-    <h2>Claims of the current administrator</h2>
+    <h2>Claims of the current user</h2>
     <p>
         These are the claims of this request, not the user searched in LDAP. Central Administration normally uses Windows
         authentication, so these may differ from the claims on a site using your trusted identity provider.
