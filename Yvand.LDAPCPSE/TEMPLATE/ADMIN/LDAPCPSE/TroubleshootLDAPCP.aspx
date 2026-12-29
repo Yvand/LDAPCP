@@ -28,11 +28,6 @@
         protected override void OnInit(EventArgs e)
         {
             base.OnInit(e);
-            if (SPFarm.Local == null || !SPFarm.Local.CurrentUserIsAdministrator())
-            {
-                throw new HttpException(403, "This diagnostic page is restricted to SharePoint farm administrators.");
-            }
-
             Response.Cache.SetCacheability(HttpCacheability.NoCache);
             Response.Cache.SetNoStore();
         }
@@ -268,11 +263,15 @@
         It uses inline C# and standard ASPX controls only: no code-behind, scripts or additional libraries.
         The LDAP tests do not read or change the saved LDAPCP configuration, and run only when you click their buttons.
     </p>
+    <h2>How to open and use this page</h2>
+    <ul>
+        <li>In Central Administration, open <strong>Security</strong>, then select <strong>Troubleshoot LDAPCP</strong> in the <strong>LDAPCP Second Edition - Claims provider for LDAP and Active Directory</strong> section.</li>
+        <li>To open this page from any SharePoint site, an administrator can manually copy <code>16\TEMPLATE\ADMIN\LDAPCPSE\TroubleshootLDAPCP.aspx</code> to <code>16\TEMPLATE\LAYOUTS\TroubleshootLDAPCP.aspx</code> under the SharePoint installation folder on every server that may serve the request. Then browse to <code>https://your-sharepoint-site/_layouts/15/TroubleshootLDAPCP.aspx</code>, replacing the site URL with your own. The <code>15</code> URL segment is also used by SharePoint Subscription Edition.</li>
+        <li>This page adds no farm-administrator check; normal SharePoint access controls still apply. When copied to LAYOUTS, users allowed to open it can run LDAP queries under the application-pool account and view directory results. Deploy copies only where that access is appropriate. The default LDAP test runs under the application-pool account serving that request, which may differ from the Central Administration account. The claims shown belong to the current request.</li>
+    </ul>
     <p>
-        Open <code>/_admin/LDAPCPSE/TroubleshootLDAPCP.aspx</code> on Central Administration.
-        Enter your filters and connection details below. Values apply only to these diagnostics and are not saved to LDAPCP.
-        HTTP and HTTPS are both supported; over HTTP, the submitted LDAP password is not encrypted in transit.
-        Do not store passwords in this file. Remove manually deployed copies when troubleshooting is complete.
+        Enter your filters and connection details below, then run the appropriate test. Values apply only to these diagnostics and are not saved to LDAPCP.
+        Remove manually copied pages when troubleshooting is complete.
     </p>
     <asp:Literal ID="LblEnvironment" runat="server" />
 
