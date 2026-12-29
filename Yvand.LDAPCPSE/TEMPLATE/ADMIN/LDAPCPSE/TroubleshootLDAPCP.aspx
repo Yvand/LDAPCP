@@ -27,7 +27,7 @@
             public const string LdapServer = "contoso.local";
             public const string LdapBase = "DC=contoso,DC=local";
             public const string LdapUser = @"contoso\spfarm";
-            public const AuthenticationTypes LdapAuthentication = AuthenticationTypes.Secure | AuthenticationTypes.Signing;
+            public const System.DirectoryServices.AuthenticationTypes LdapAuthentication = System.DirectoryServices.AuthenticationTypes.Secure | System.DirectoryServices.AuthenticationTypes.Signing;
             // Leave empty to return all available properties, or use new string[] { "cn" } to restrict them.
             public static readonly string[] CustomPropertiesToLoad = new string[0];
             public const int ResultLimit = 50;
@@ -52,13 +52,6 @@
         protected override void OnLoad(EventArgs e)
         {
             base.OnLoad(e);
-            if (!Request.IsSecureConnection)
-            {
-                TxtLdapPassword.Enabled = false;
-                BtnCustomConnection.Enabled = false;
-                LblCustomResults.Text = "<p>Custom connection is disabled over HTTP. Open this page over HTTPS before entering a password.</p>";
-            }
-
             try
             {
                 Type providerType = typeof(Yvand.LdapClaimsProvider.LDAPCPSE);
@@ -110,11 +103,6 @@
             Stopwatch timer = Stopwatch.StartNew();
             try
             {
-                if (!Request.IsSecureConnection)
-                {
-                    LblCustomResults.Text = "<p>Custom connection not tested: open this page over HTTPS before entering a password.</p>";
-                    return;
-                }
                 if (String.IsNullOrWhiteSpace(Config.LdapServer) || String.IsNullOrWhiteSpace(Config.LdapUser)
                     || String.IsNullOrEmpty(TxtLdapPassword.Text))
                 {
@@ -244,7 +232,8 @@
     <p>
         Open <code>/_admin/LDAPCPSE/TroubleshootLDAPCP.aspx</code> on Central Administration.
         Edit the <code>Config</code> section of <code>16\TEMPLATE\ADMIN\LDAPCPSE\TroubleshootLDAPCP.aspx</code>
-        on the server serving this request to set your filters and custom connection details. Use HTTPS when supplying credentials.
+        on the server serving this request to set your filters and custom connection details.
+        HTTP and HTTPS are both supported; over HTTP, the submitted LDAP password is not encrypted in transit.
         Do not store passwords in this file. Remove manually deployed copies when troubleshooting is complete.
     </p>
     <asp:Literal ID="LblEnvironment" runat="server" />
