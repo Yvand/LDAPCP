@@ -122,6 +122,7 @@
                 System.DirectoryServices.AuthenticationTypes authentication = CustomAuthentication();
                 Uri endpoint = ParseLdapEndpoint(server, (authentication & System.DirectoryServices.AuthenticationTypes.SecureSocketsLayer) != 0);
                 string path = LdapPath(endpoint, searchBase);
+                LblConnectionPath.Text = Html(path);
                 string[] properties = TxtPropertiesToLoad.Text.Split(new char[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
                 for (int i = 0; i < properties.Length; i++)
                 {
@@ -1134,6 +1135,12 @@
     </p>
     <p>
         <asp:CheckBox ID="ChkUseLdaps" runat="server" Text="Use LDAPS (TLS; default port 636)" />
+    </p>
+    <p>
+        Connection path: <code><asp:Literal ID="LblConnectionPath" runat="server" Text="Run test 2 to display the actual LDAP path." /></code><br />
+        The path is updated when test 2 is submitted, not while editing inputs.
+        ADSI uses the <code>LDAP://</code> prefix even for LDAPS; TLS is enabled by the authentication flags, not the prefix.
+        Credentials are supplied separately and are never included in the displayed path.
     </p>
     <p>
         <asp:Label ID="LblCustomFilter" runat="server" AssociatedControlID="TxtCustomFilter" Text="Custom LDAP filter:" /><br />
