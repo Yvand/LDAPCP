@@ -27,6 +27,15 @@
   </CustomAction>
 
   <CustomAction
+      Id="LdapcpseTroubleshoot"
+      GroupId="LDAPCPSE"
+      Location="Microsoft.SharePoint.Administration.Security"
+      Title="Troubleshoot LDAPCP"
+      Sequence="25">
+    <UrlAction Url="/_admin/LDAPCPSE/TroubleshootLDAPCP.aspx" />
+  </CustomAction>
+
+  <CustomAction
       Id="LdapcpseSite"
       GroupId="LDAPCPSE"
       Location="Microsoft.SharePoint.Administration.Security"

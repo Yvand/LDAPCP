@@ -142,6 +142,7 @@
     <Content Include="TEMPLATE\ADMIN\LDAPCPSE\PermsMappings.aspx" />
     <Content Include="TEMPLATE\ADMIN\LDAPCPSE\GlobalSettings.ascx" />
     <Content Include="TEMPLATE\ADMIN\LDAPCPSE\GlobalSettings.aspx" />
+    <Content Include="TEMPLATE\ADMIN\LDAPCPSE\TroubleshootLDAPCP.aspx" />
     <Content Include="TEMPLATE\LAYOUTS\LDAPCPSE\jquery-1.9.1.min.js" />
     <Content Include="TEMPLATE\LAYOUTS\LDAPCPSE\LDAPCP_logo_small.png" />
     <Content Include="LDAPCPSE.Administration.Links\Elements.xml">
